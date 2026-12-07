@@ -82,8 +82,9 @@ def ensure_apps(occ: Occ, wanted: list[str], *, update: bool,
         else:
             result = occ.run("app:install", app, check=False)
             if result.returncode != 0:
-                notes.append(f"Warning: could not install the Nextcloud app {app!r} "
-                             "(app store unreachable or not compatible yet).")
+                detail = (result.stderr or result.stdout or "").strip().splitlines()
+                tail = detail[-1] if detail else f"exit {result.returncode}"
+                notes.append(f"Warning: could not install the Nextcloud app {app!r} ({tail}).")
                 continue
         enabled.add(app)
     for app in disable:

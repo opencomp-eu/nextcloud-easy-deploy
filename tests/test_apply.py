@@ -161,6 +161,37 @@ def test_configure_nextcloud_runs_every_wired_step(tmp_path, fake_occ):
         assert secret not in plain
 
 
+def test_custom_apps_directory_is_given_to_the_web_server():
+    seen = []
+
+    def run(cmd, **_kwargs):
+        seen.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    apply.ensure_custom_apps_writable(run)
+    assert seen == [[
+        "docker", "exec", "-u", "root", "nextcloud", "chown", "www-data:www-data",
+        "/var/www/html/custom_apps",
+    ]]
+
+
+def test_configure_nextcloud_stops_when_kanidm_app_cannot_be_installed(tmp_path, fake_occ):
+    original = fake_occ.run
+
+    def run(*args, check=True):
+        if args[:2] == ("app:install", "user_oidc"):
+            fake_occ.calls.append(args)
+            return subprocess.CompletedProcess(list(args), 1, "", 'Cannot write into "apps" directory')
+        return original(*args, check=check)
+
+    fake_occ.run = run
+    with pytest.raises(RuntimeError, match="Cannot write into"):
+        apply.configure_nextcloud(
+            base_config(tmp_path), {},
+            {"oidc": _provider(), "mail": None, "spool": None}, occ=fake_occ,
+        )
+
+
 def test_configure_nextcloud_skips_talk_when_disabled(tmp_path, fake_occ):
     config = base_config(tmp_path, talk={"enabled": False}, office={"enabled": False})
     apply.configure_nextcloud(config, {}, {"oidc": None, "mail": None, "spool": None}, occ=fake_occ)
