@@ -10,7 +10,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import yaml
 
@@ -258,6 +258,24 @@ def ensure_data_dirs(config: dict) -> None:
         paths["data"].chmod(0o770)
     except OSError:
         pass
+
+
+CUSTOM_APPS_DIR = "/var/www/html/custom_apps"
+
+
+def ensure_custom_apps_writable(run: Callable[..., subprocess.CompletedProcess] = subprocess.run) -> None:
+    """Give the web server write access to the custom apps directory.
+
+    The bundled easydeploy_mail app is bind-mounted at custom_apps/easydeploy_mail.
+    Docker creates the parent directory as root so it can place that mount, and
+    occ then refuses every app-store install, including user_oidc. Only the
+    directory itself is changed; the read-only bundled app stays as it is.
+    """
+    command = ["docker", "exec", "-u", "root", "nextcloud", "chown", "www-data:www-data", CUSTOM_APPS_DIR]
+    result = run(command, check=False, capture_output=True, text=True)
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout or "").strip() or f"exit {result.returncode}"
+        raise RuntimeError(f"Could not give Nextcloud write access to {CUSTOM_APPS_DIR}: {detail}")
 
 
 def ensure_audit_log(spool: integration.AuditSpool | None) -> None:
@@ -514,7 +532,10 @@ def configure_nextcloud(config: dict, secrets: dict, integrations: dict[str, Any
         disable=() if office_enabled(config) else (OFFICE_APP,),
     )
     enabled, _ = occ.apps()
-    if oidc is not None and "user_oidc" in enabled:
+    if oidc is not None and "user_oidc" not in enabled:
+        reason = next((note for note in notes if "user_oidc" in note), "the user_oidc app is not enabled")
+        raise RuntimeError(f"Kanidm sign-in is not active. {reason}")
+    if oidc is not None:
         notes += configure.configure_oidc(occ, oidc)
     if OFFICE_APP in enabled:
         notes += configure.configure_office(occ, domain, enabled=office_enabled(config))
@@ -579,6 +600,7 @@ def apply_configuration(*, skip_runtime: bool = False, skip_pull: bool = False) 
     notes: list[str] = []
     if not skip_runtime:
         reconcile_runtime(config, skip_pull=skip_pull)
+        ensure_custom_apps_writable()
         notes = configure_nextcloud(config, secrets, integrations)
         from scripts.mailbox_sync import install_mailbox_sync
         from scripts.occ import Occ
