@@ -21,7 +21,7 @@ nextcloud:
     - deck
     - mail
     - spreed
-    - richdocuments
+    - eurooffice
   php_memory_limit: 1G
   php_upload_limit: 16G
 
@@ -33,12 +33,13 @@ redis:
   image: docker.io/library/redis
   tag: "7.4.12-alpine"
 
-# Collabora Online (documents, spreadsheets, presentations in the browser)
+# Euro-Office Document Server (documents, spreadsheets, presentations in the browser),
+# connected through the Nextcloud eurooffice app. Needs about 4 GB of RAM.
 office:
   enabled: true
   domain: office.example.com
-  image: docker.io/collabora/code
-  tag: "26.04.6.2.1"
+  image: ghcr.io/euro-office/documentserver
+  tag: "v9.3.1"
 
 # Nextcloud Talk high-performance backend (signaling, Janus, TURN).
 # Signaling is served at https://<nextcloud.domain>/standalone-signaling/.

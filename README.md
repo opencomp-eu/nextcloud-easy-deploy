@@ -1,7 +1,7 @@
 # nextcloud-easy-deploy
 
 Production-oriented Nextcloud for a VPS: Nextcloud with PostgreSQL and Redis,
-Collabora Online for documents, and the Talk high-performance backend for
+the Euro-Office Document Server for documents, and the Talk high-performance backend for
 calls. Caddy provides HTTPS certificates.
 
 On its own it is a complete Nextcloud server. Together with
@@ -34,7 +34,7 @@ bash wizard.sh
 
 The wizard asks for the Nextcloud domain (for example `cloud.example.com`), the
 office domain (`office.example.com`), the data directory, and whether to run
-Collabora and the Talk backend. Then it deploys. Point DNS for both domains at
+Euro-Office and the Talk backend. Then it deploys. Point DNS for both domains at
 the server first.
 
 On a multi-service VPS, run `bash wizard.sh` in easydeploy-engine instead and
@@ -63,7 +63,7 @@ bash apply.sh --ensure-dependencies
    - trusted domain, proxy settings, and cron background jobs
    - the apps from `nextcloud.apps`
    - Kanidm sign-in
-   - Collabora
+   - the Euro-Office connector (`eurooffice` app: Document Server URL and JWT secret)
    - the Talk signaling, TURN and STUN servers
    - Mail provisioning
    - the audit log
@@ -77,7 +77,7 @@ bash apply.sh --ensure-dependencies
 | `nextcloud_cron` | Background jobs every 5 minutes |
 | `nextcloud_postgres` | PostgreSQL 16. Nextcloud uses its own `nextcloud` role, which has no superuser rights |
 | `nextcloud_redis` | File locking and cache |
-| `nextcloud_collabora` | Collabora Online at `office.domain` (if `office.enabled`) |
+| `nextcloud_eurooffice` | Euro-Office Document Server at `office.domain` (if `office.enabled`). Needs about 4 GB of RAM; the first start takes several minutes |
 | `nextcloud_talk` | Signaling, Janus, and TURN (if `talk.enabled`) |
 | `nextcloud_caddy` | HTTPS (standalone mode only) |
 

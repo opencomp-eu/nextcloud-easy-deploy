@@ -1,6 +1,6 @@
 ---
 services:
-  nextcloud_collabora:
+  nextcloud_eurooffice:
     networks:
       - nextcloud-net
       - easydeploy-net

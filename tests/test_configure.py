@@ -62,20 +62,31 @@ def test_talk_replaces_own_servers_idempotently(fake_occ):
     assert ("talk:stun:add", "cloud.acme.test:3478") in fake_occ.calls
 
 
-def test_office_retries_until_collabora_answers():
+def test_office_points_eurooffice_at_document_server_and_retries_check():
     attempts = []
+    settings = []
 
     class FlakyOcc:
+        def app_set(self, app, key, value, *, secret=False):
+            settings.append((app, key, value, secret))
+
         def run(self, *args, check=True):
             attempts.append(args)
             if len(attempts) < 3:
                 raise OccError(args, subprocess.CompletedProcess(args, 1, "", "not ready"))
 
-    notes = configure.configure_office(FlakyOcc(), "cloud.acme.test", enabled=True, sleep=lambda _: None)
+    office = configure.OfficeSettings(nextcloud_domain="cloud.acme.test",
+                                      office_domain="office.acme.test", jwt_secret="j" * 48)
+    notes = configure.configure_office(FlakyOcc(), office, sleep=lambda _: None)
     assert notes == []
-    assert attempts[-1] == ("richdocuments:activate-config",
-                            "--wopi-url=http://nextcloud_collabora:9980",
-                            "--callback-url=https://cloud.acme.test")
+    assert settings == [
+        ("eurooffice", "DocumentServerUrl", "https://office.acme.test/", False),
+        ("eurooffice", "DocumentServerInternalUrl", "http://nextcloud_eurooffice/", False),
+        ("eurooffice", "StorageUrl", "https://cloud.acme.test/", False),
+        ("eurooffice", "jwt_secret", "j" * 48, True),
+    ]
+    assert attempts[-1] == ("eurooffice:documentserver", "--check")
+    assert configure.configure_office(FlakyOcc(), None) == []
 
 
 def test_mail_enables_the_kanidm_password_bridge(fake_occ):

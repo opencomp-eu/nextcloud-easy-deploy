@@ -21,7 +21,10 @@ from scripts.occ import Occ, OccError
 
 AUDIT_CONTAINER_DIR = "/var/lib/easydeploy-audit"
 AUDIT_FILENAME = "nextcloud.jsonl"
-COLLABORA_INTERNAL_URL = "http://nextcloud_collabora:9980"
+OFFICE_APP = "eurooffice"
+EURO_OFFICE_CONTAINER = "nextcloud_eurooffice"
+# Nextcloud talks to the Document Server directly on the kit network.
+EURO_OFFICE_INTERNAL_URL = f"http://{EURO_OFFICE_CONTAINER}/"
 SIGNALING_PATH = "/standalone-signaling/"
 TURN_SCHEMES = "turn"
 TURN_PROTOCOLS = "udp,tcp"
@@ -33,6 +36,13 @@ class SiteSettings:
     trusted_proxies: tuple[str, ...]
     default_phone_region: str = ""
     maintenance_window_start: int = 1
+
+
+@dataclass(frozen=True)
+class OfficeSettings:
+    nextcloud_domain: str
+    office_domain: str
+    jwt_secret: str
 
 
 @dataclass(frozen=True)
@@ -57,7 +67,7 @@ def configure_site(occ: Occ, site: SiteSettings) -> list[str]:
         occ.system_set("trusted_proxies", cidr, str(index))
     occ.system_set("overwrite.cli.url", f"https://{site.domain}")
     occ.system_set("overwriteprotocol", "https")
-    # Kanidm discovery, Collabora WOPI and the Talk backend are reached on
+    # Kanidm discovery, the Euro-Office Document Server and the Talk backend are reached on
     # host-pinned or Docker-network addresses.
     occ.system_set("allow_local_remote_servers", True)
     occ.system_set("maintenance_window_start", site.maintenance_window_start)
@@ -133,24 +143,27 @@ def configure_oidc(occ: Occ, provider: OidcProvider | None) -> list[str]:
     return [f"Sign-in: Kanidm ({provider.domain}) via user_oidc."]
 
 
-def configure_office(occ: Occ, domain: str, *, enabled: bool, attempts: int = 24,
+def configure_office(occ: Occ, office: OfficeSettings | None, *, attempts: int = 24,
                      sleep: Callable[[float], None] = time.sleep) -> list[str]:
-    if not enabled:
+    if office is None:
         return []
+    # Browsers load the editors from the public office site.
+    occ.app_set(OFFICE_APP, "DocumentServerUrl", f"https://{office.office_domain}/")
+    occ.app_set(OFFICE_APP, "DocumentServerInternalUrl", EURO_OFFICE_INTERNAL_URL)
+    # The Document Server downloads and saves documents through the public Nextcloud
+    # name, which is pinned to the Docker host on this VPS.
+    occ.app_set(OFFICE_APP, "StorageUrl", f"https://{office.nextcloud_domain}/")
+    occ.app_set(OFFICE_APP, "jwt_secret", office.jwt_secret, secret=True)
     last: OccError | None = None
     for _ in range(attempts):
         try:
-            occ.run(
-                "richdocuments:activate-config",
-                f"--wopi-url={COLLABORA_INTERNAL_URL}",
-                f"--callback-url=https://{domain}",
-            )
+            occ.run("eurooffice:documentserver", "--check")
             return []
         except OccError as exc:
             last = exc
             sleep(5)
-    return [f"Warning: Collabora is not answering yet ({last}). Re-run apply once "
-            "docker logs nextcloud_collabora shows it is ready."]
+    return [f"Warning: Euro-Office is not answering yet ({last}). Re-run apply once "
+            f"docker logs {EURO_OFFICE_CONTAINER} shows it is ready."]
 
 
 def configure_talk(occ: Occ, talk: TalkSettings | None) -> list[str]:

@@ -22,7 +22,7 @@ CONTAINERS = (
     "nextcloud_cron",
     "nextcloud_postgres",
     "nextcloud_redis",
-    "nextcloud_collabora",
+    "nextcloud_eurooffice",
     "nextcloud_talk",
     "nextcloud_caddy",
 )
