@@ -72,9 +72,9 @@ gather_config() {
 	ask data_dir "Nextcloud data directory (code, files, database)" "$(default_data_dir nextcloud)"
 
 	echo
-	echo -e "${BOLD}  Office (Collabora Online)${RESET}"
+	echo -e "${BOLD}  Office (Euro-Office)${RESET}"
 	office_domain="office.${base_domain}"
-	ask_yn office_on "Edit documents in the browser with Collabora?" "y"
+	ask_yn office_on "Edit documents in the browser with Euro-Office?" "y"
 	if [[ "${office_on}" == "y" ]]; then
 		ask office_domain "Office domain" "${office_domain}"
 		if [[ "${office_domain,,}" == "${domain,,}" ]]; then

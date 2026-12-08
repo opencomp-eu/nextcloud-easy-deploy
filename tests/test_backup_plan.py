@@ -37,5 +37,5 @@ def test_plan_passes_lib_validation_and_follows_data_dir(tmp_path):
 def test_update_spec_tracks_every_container(tmp_path):
     spec = update.update_spec(tmp_path)
     assert spec.compose_projects == ("nextcloud-easy-deploy",)
-    assert {"nextcloud", "nextcloud_postgres", "nextcloud_collabora", "nextcloud_talk",
+    assert {"nextcloud", "nextcloud_postgres", "nextcloud_eurooffice", "nextcloud_talk",
             "nextcloud_caddy"} <= set(spec.extra_containers)

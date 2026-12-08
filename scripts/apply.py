@@ -42,8 +42,13 @@ KIT_NETWORK = "nextcloud-net"
 WWW_DATA_UID = 33
 # Docker's default address pools: Caddy reaches Nextcloud from one of these.
 TRUSTED_PROXIES = ("172.16.0.0/12", "192.168.0.0/16", "10.0.0.0/8")
-DEFAULT_APPS = ("calendar", "contacts", "deck", "mail", "spreed", "richdocuments")
-OFFICE_APP = "richdocuments"
+DEFAULT_APPS = ("calendar", "contacts", "deck", "mail", "spreed", "eurooffice")
+OFFICE_APP = configure.OFFICE_APP
+# Office connectors this kit used before Euro-Office. Apply swaps them for OFFICE_APP
+# and disables them, so an older deploy.yaml keeps working.
+LEGACY_OFFICE_APPS = ("richdocuments",)
+EURO_OFFICE_IMAGE = "ghcr.io/euro-office/documentserver"
+EURO_OFFICE_TAG = "v9.3.1"
 TALK_APP = "spreed"
 
 PLACEHOLDER_DOMAINS = frozenset({"cloud.example.com", "office.example.com", "example.com"})
@@ -53,7 +58,7 @@ SECRET_KEYS = (
     "NEXTCLOUD_DB_PASSWORD",
     "REDIS_PASSWORD",
     "NEXTCLOUD_ADMIN_PASSWORD",
-    "COLLABORA_ADMIN_PASSWORD",
+    "EURO_OFFICE_JWT_SECRET",
     "TURN_SECRET",
     "SIGNALING_SECRET",
     "INTERNAL_SECRET",
@@ -124,6 +129,15 @@ def office_domain(config: dict) -> str:
     return str(section(config, "office").get("domain") or "").strip()
 
 
+def office_image(config: dict) -> str:
+    block = section(config, "office")
+    configured = str(block.get("image") or "").strip()
+    if not configured or "collabora" in configured.lower():
+        # An older deploy.yaml still names the Collabora image; Euro-Office replaced it.
+        return f"{EURO_OFFICE_IMAGE}:{EURO_OFFICE_TAG}"
+    return f"{configured}:{block.get('tag') or EURO_OFFICE_TAG}"
+
+
 def talk_enabled(config: dict) -> bool:
     return to_bool(section(config, "talk").get("enabled", True))
 
@@ -183,7 +197,7 @@ def validate_config(config: dict) -> None:
 def wanted_apps(config: dict, *, oidc: bool, mail: bool) -> list[str]:
     configured = section(config, "nextcloud").get("apps")
     apps = [str(a).strip() for a in (configured if isinstance(configured, list) else DEFAULT_APPS)]
-    apps = [a for a in apps if a]
+    apps = [OFFICE_APP if a in LEGACY_OFFICE_APPS else a for a in apps if a]
     if not office_enabled(config):
         apps = [a for a in apps if a != OFFICE_APP]
     if mail and "mail" not in apps:
@@ -306,7 +320,7 @@ def pinned_hosts(config: dict, *, oidc: integration.OidcProvider | None,
         "nextcloud_cron": list(dict.fromkeys(nextcloud)),
     }
     if office_enabled(config):
-        hosts["nextcloud_collabora"] = [domain]
+        hosts["nextcloud_eurooffice"] = [domain]
     if talk_enabled(config):
         hosts["nextcloud_talk"] = [domain]
     return hosts
@@ -357,7 +371,7 @@ def nextcloud_caddy_block(config: dict) -> str:
 def office_caddy_block(config: dict) -> str:
     return (
         f"{office_domain(config)} {{\n"
-        "\treverse_proxy nextcloud_collabora:9980\n"
+        f"\treverse_proxy {configure.EURO_OFFICE_CONTAINER}:80\n"
         "}"
     )
 
@@ -402,9 +416,9 @@ def compose_env_lines(config: dict, secrets: dict) -> list[str]:
     ]
     if office_enabled(config):
         lines += [
-            f"COLLABORA_IMAGE={image(config, 'office', 'docker.io/collabora/code', '26.04.5.2.1')}",
+            f"EURO_OFFICE_IMAGE={office_image(config)}",
             f"OFFICE_DOMAIN={office_domain(config)}",
-            f"COLLABORA_ADMIN_PASSWORD={secrets['COLLABORA_ADMIN_PASSWORD']}",
+            f"EURO_OFFICE_JWT_SECRET={secrets['EURO_OFFICE_JWT_SECRET']}",
         ]
     if talk_enabled(config):
         lines += [
@@ -529,7 +543,7 @@ def configure_nextcloud(config: dict, secrets: dict, integrations: dict[str, Any
         occ,
         wanted_apps(config, oidc=oidc is not None, mail=mail is not None),
         update=to_bool(nextcloud.get("update_apps", True)),
-        disable=() if office_enabled(config) else (OFFICE_APP,),
+        disable=LEGACY_OFFICE_APPS + (() if office_enabled(config) else (OFFICE_APP,)),
     )
     enabled, _ = occ.apps()
     if oidc is not None and "user_oidc" not in enabled:
@@ -537,8 +551,12 @@ def configure_nextcloud(config: dict, secrets: dict, integrations: dict[str, Any
         raise RuntimeError(f"Kanidm sign-in is not active. {reason}")
     if oidc is not None:
         notes += configure.configure_oidc(occ, oidc)
-    if OFFICE_APP in enabled:
-        notes += configure.configure_office(occ, domain, enabled=office_enabled(config))
+    if office_enabled(config) and OFFICE_APP in enabled:
+        notes += configure.configure_office(occ, configure.OfficeSettings(
+            nextcloud_domain=domain,
+            office_domain=office_domain(config),
+            jwt_secret=secrets["EURO_OFFICE_JWT_SECRET"],
+        ))
     if talk_enabled(config) and TALK_APP in enabled:
         notes += configure.configure_talk(occ, configure.TalkSettings(
             domain=domain,
@@ -558,7 +576,7 @@ def print_summary(config: dict, notes: list[str]) -> None:
     print("=== Deployment summary ===")
     print(f"  Nextcloud:     https://{domain}")
     if office_enabled(config):
-        print(f"  Office:        https://{office_domain(config)} (Collabora)")
+        print(f"  Office:        https://{office_domain(config)} (Euro-Office)")
     if talk_enabled(config):
         port = turn_port(config)
         print(f"  Talk:          signaling at https://{domain}{configure.SIGNALING_PATH}, "

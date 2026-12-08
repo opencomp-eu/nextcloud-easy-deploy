@@ -40,7 +40,7 @@ def test_caddy_routes_dav_talk_signaling_and_office(tmp_path):
     assert "handle_path /standalone-signaling/* {" in blocks
     assert "reverse_proxy nextcloud_talk:8081" in blocks
     assert "reverse_proxy nextcloud:80" in blocks
-    assert "office.acme.test {\n\treverse_proxy nextcloud_collabora:9980\n}" in blocks
+    assert "office.acme.test {\n\treverse_proxy nextcloud_eurooffice:80\n}" in blocks
 
     plain = apply.site_blocks(base_config(tmp_path, office={"enabled": False}, talk={"enabled": False}))
     assert "standalone-signaling" not in plain
@@ -63,6 +63,9 @@ def test_compose_env_carries_only_enabled_components(tmp_path, state):
     assert env["NEXTCLOUD_DOMAIN"] == "cloud.acme.test"
     assert env["NEXTCLOUD_DATA_DIR"] == str(tmp_path / "data" / "data")
     assert env["OFFICE_DOMAIN"] == "office.acme.test"
+    assert env["EURO_OFFICE_IMAGE"] == "ghcr.io/euro-office/documentserver:v9.3.1"
+    assert env["EURO_OFFICE_JWT_SECRET"] == secrets["EURO_OFFICE_JWT_SECRET"]
+    assert len(secrets["EURO_OFFICE_JWT_SECRET"]) >= 32
     assert env["TURN_SECRET"] == secrets["TURN_SECRET"]
     assert env["TRUSTED_PROXIES"] == "172.16.0.0/12 192.168.0.0/16 10.0.0.0/8"
     assert "NED_CADDYFILE" not in env
@@ -104,7 +107,7 @@ def test_runtime_overlay_pins_public_names_and_mounts_audit_spool(tmp_path):
         "idm.acme.test:host-gateway", "mail.acme.test:host-gateway",
     ]
     assert services["nextcloud_cron"]["extra_hosts"] == services["nextcloud"]["extra_hosts"]
-    assert services["nextcloud_collabora"]["extra_hosts"] == ["cloud.acme.test:host-gateway"]
+    assert services["nextcloud_eurooffice"]["extra_hosts"] == ["cloud.acme.test:host-gateway"]
     assert services["nextcloud_talk"]["extra_hosts"] == ["cloud.acme.test:host-gateway"]
     assert services["nextcloud"]["volumes"] == [f"{tmp_path / 'spool'}:/var/lib/easydeploy-audit"]
 
@@ -119,7 +122,7 @@ def test_runtime_overlay_omits_services_that_are_off(tmp_path):
 def test_wanted_apps_follow_integrations(tmp_path):
     config = base_config(tmp_path, office={"enabled": False})
     apps = apply.wanted_apps(config, oidc=True, mail=True)
-    assert "richdocuments" not in apps
+    assert "eurooffice" not in apps
     assert apps[-1] == "user_oidc"
     config["nextcloud"]["apps"] = ["calendar"]
     assert apply.wanted_apps(config, oidc=False, mail=True) == ["calendar", "mail"]
@@ -141,7 +144,8 @@ def test_render_runtime_artifacts_writes_fragment_and_file_list(tmp_path, state)
 
 def test_configure_nextcloud_runs_every_wired_step(tmp_path, fake_occ):
     fake_occ.enabled = {"admin_audit"}
-    secrets = {"TURN_SECRET": "turn-secret-value", "SIGNALING_SECRET": "sig-secret-value"}
+    secrets = {"TURN_SECRET": "turn-secret-value", "SIGNALING_SECRET": "sig-secret-value",
+               "EURO_OFFICE_JWT_SECRET": "j" * 48}
     spool = integration.AuditSpool(spool_dir=tmp_path / "spool")
     notes = apply.configure_nextcloud(
         base_config(tmp_path), secrets,
@@ -149,7 +153,7 @@ def test_configure_nextcloud_runs_every_wired_step(tmp_path, fake_occ):
     )
     secret_commands = [call[0] for call in fake_occ.secret_calls]
     assert secret_commands == ["user_oidc:provider", "talk:signaling:add", "talk:turn:add"]
-    assert "richdocuments:activate-config" in fake_occ.commands()
+    assert ("eurooffice:documentserver", "--check") in fake_occ.calls
     assert [name for name, _payload in fake_occ.helpers] == [
         "mail-imap-compat.php",
         "mail-provisioning.php",
@@ -197,7 +201,7 @@ def test_configure_nextcloud_skips_talk_when_disabled(tmp_path, fake_occ):
     apply.configure_nextcloud(config, {}, {"oidc": None, "mail": None, "spool": None}, occ=fake_occ)
     assert fake_occ.secret_calls == []
     assert not any(c.startswith("talk:") for c in fake_occ.commands())
-    assert "richdocuments:activate-config" not in fake_occ.commands()
+    assert "eurooffice:documentserver" not in fake_occ.commands()
 
 
 def _compose_config(tmp_path: Path, state: Path, config: dict) -> dict:
@@ -225,7 +229,7 @@ def test_compose_model_is_valid(tmp_path, state, mode):
     model = _compose_config(tmp_path, state, base_config(tmp_path, proxy={"mode": mode}))
     services = model["services"]
     expected = {"nextcloud", "nextcloud_cron", "nextcloud_postgres", "nextcloud_redis",
-                "nextcloud_collabora", "nextcloud_talk"}
+                "nextcloud_eurooffice", "nextcloud_talk"}
     if mode == "standalone":
         expected.add("caddy")
     assert set(services) == expected
@@ -246,4 +250,23 @@ def test_compose_model_is_valid(tmp_path, state, mode):
 def test_compose_model_without_office_or_talk(tmp_path, state):
     config = base_config(tmp_path, office={"enabled": False}, talk={"enabled": False})
     services = _compose_config(tmp_path, state, config)["services"]
-    assert "nextcloud_collabora" not in services and "nextcloud_talk" not in services
+    assert "nextcloud_eurooffice" not in services and "nextcloud_talk" not in services
+
+
+def test_older_collabora_config_moves_to_euro_office(tmp_path):
+    config = base_config(tmp_path, office={"enabled": True, "domain": "office.acme.test",
+                                           "image": "docker.io/collabora/code", "tag": "26.04.6.2.1"})
+    config["nextcloud"]["apps"] = ["calendar", "richdocuments"]
+    assert apply.office_image(config) == "ghcr.io/euro-office/documentserver:v9.3.1"
+    assert apply.wanted_apps(config, oidc=False, mail=False) == ["calendar", "eurooffice"]
+    config["office"].update(image="registry.example/documentserver", tag="v9.4.0")
+    assert apply.office_image(config) == "registry.example/documentserver:v9.4.0"
+
+
+def test_configure_nextcloud_disables_collabora_connector(tmp_path, fake_occ):
+    fake_occ.enabled = {"richdocuments"}
+    secrets = {"TURN_SECRET": "t", "SIGNALING_SECRET": "s", "EURO_OFFICE_JWT_SECRET": "j" * 48}
+    apply.configure_nextcloud(base_config(tmp_path, talk={"enabled": False}), secrets,
+                              {"oidc": None, "mail": None, "spool": None}, occ=fake_occ)
+    assert ("app:disable", "richdocuments") in fake_occ.calls
+    assert ("config:app:set", "eurooffice", "DocumentServerUrl", "https://office.acme.test/") in fake_occ.calls
