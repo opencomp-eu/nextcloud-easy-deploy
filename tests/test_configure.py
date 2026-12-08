@@ -81,7 +81,7 @@ def test_office_points_eurooffice_at_document_server_and_retries_check():
     assert notes == []
     assert settings == [
         ("eurooffice", "DocumentServerUrl", "https://office.acme.test/", False),
-        ("eurooffice", "DocumentServerInternalUrl", "http://nextcloud_eurooffice/", False),
+        ("eurooffice", "DocumentServerInternalUrl", "http://eurooffice/", False),
         ("eurooffice", "StorageUrl", "https://cloud.acme.test/", False),
         ("eurooffice", "jwt_secret", "j" * 48, True),
     ]
@@ -139,3 +139,9 @@ def test_occ_status_and_json_tolerate_php_notices():
         return subprocess.CompletedProcess(cmd, 0, 'Warning\n{"installed":false}', "")
 
     assert Occ(runner=runner).status() == {"installed": False}
+
+
+def test_office_internal_url_host_has_no_underscore():
+    # Nextcloud's HTTP client percent-escapes "_" in hosts and then refuses the URL.
+    from urllib.parse import urlsplit
+    assert "_" not in urlsplit(configure.EURO_OFFICE_INTERNAL_URL).hostname

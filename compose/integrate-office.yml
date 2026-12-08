@@ -2,5 +2,7 @@
 services:
   nextcloud_eurooffice:
     networks:
-      - nextcloud-net
-      - easydeploy-net
+      nextcloud-net:
+        aliases:
+          - eurooffice
+      easydeploy-net: {}

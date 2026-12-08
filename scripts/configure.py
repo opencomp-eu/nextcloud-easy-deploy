@@ -23,8 +23,11 @@ AUDIT_CONTAINER_DIR = "/var/lib/easydeploy-audit"
 AUDIT_FILENAME = "nextcloud.jsonl"
 OFFICE_APP = "eurooffice"
 EURO_OFFICE_CONTAINER = "nextcloud_eurooffice"
-# Nextcloud talks to the Document Server directly on the kit network.
-EURO_OFFICE_INTERNAL_URL = f"http://{EURO_OFFICE_CONTAINER}/"
+# Nextcloud talks to the Document Server directly on the kit network, by a
+# network alias: its HTTP client refuses hostnames with "_" such as the
+# container name.
+EURO_OFFICE_ALIAS = "eurooffice"
+EURO_OFFICE_INTERNAL_URL = f"http://{EURO_OFFICE_ALIAS}/"
 SIGNALING_PATH = "/standalone-signaling/"
 TURN_SCHEMES = "turn"
 TURN_PROTOCOLS = "udp,tcp"

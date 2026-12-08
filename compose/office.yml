@@ -38,7 +38,11 @@ services:
         max-size: "20m"
         max-file: "5"
     networks:
-      - nextcloud-net
+      nextcloud-net:
+        # Nextcloud's HTTP client rejects hostnames with "_", so it reaches the
+        # Document Server by this alias (see EURO_OFFICE_INTERNAL_URL).
+        aliases:
+          - eurooffice
 
 volumes:
   eurooffice_data:
