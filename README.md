@@ -1,6 +1,6 @@
 # nextcloud-easy-deploy
 
-Production-oriented Nextcloud for a VPS: Nextcloud with PostgreSQL and Redis,
+Production-oriented Nextcloud for a VPS: Nextcloud with PostgreSQL and Valkey,
 the Euro-Office Document Server for documents, and the Talk high-performance backend for
 calls. Caddy provides HTTPS certificates.
 
@@ -77,7 +77,7 @@ bash apply.sh --ensure-dependencies
 | `nextcloud` | Nextcloud (Apache) |
 | `nextcloud_cron` | Background jobs every 5 minutes |
 | `nextcloud_postgres` | PostgreSQL 16. Nextcloud uses its own `nextcloud` role, which has no superuser rights |
-| `nextcloud_redis` | File locking and cache |
+| `nextcloud_valkey` | File locking and cache (Valkey, the open-source Redis fork) |
 | `nextcloud_eurooffice` | Euro-Office Document Server at `office.domain` (if `office.enabled`). Needs about 4 GB of RAM; the first start takes several minutes |
 | `nextcloud_talk_signaling` | Talk signaling server (if `talk.enabled`) |
 | `nextcloud_talk_janus` | Janus WebRTC gateway: carries call media (host network) |

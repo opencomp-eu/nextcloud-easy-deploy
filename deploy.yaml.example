@@ -29,9 +29,10 @@ postgres:
   image: docker.io/library/postgres
   tag: "16-alpine"
 
-redis:
-  image: docker.io/library/redis
-  tag: "7.4.12-alpine"
+# Cache and file locking. Valkey is the open-source (BSD) fork of Redis.
+valkey:
+  image: docker.io/valkey/valkey
+  tag: "9.2.2-alpine"
 
 # Euro-Office Document Server (documents, spreadsheets, presentations in the browser),
 # connected through the Nextcloud eurooffice app. Needs about 4 GB of RAM.

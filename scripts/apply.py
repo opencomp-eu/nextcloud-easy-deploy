@@ -20,7 +20,7 @@ import backup_config  # noqa: E402
 import hostfs  # noqa: E402
 import edlog  # noqa: E402
 
-from scripts import configure, integration, talk  # noqa: E402
+from scripts import configure, integration, migrations, talk  # noqa: E402
 from scripts.occ import Occ  # noqa: E402
 
 COMPOSE_DIR = PROJECT_ROOT / "compose"
@@ -56,7 +56,7 @@ PLACEHOLDER_DOMAINS = frozenset({"cloud.example.com", "office.example.com", "exa
 SECRET_KEYS = (
     "POSTGRES_ADMIN_PASSWORD",
     "NEXTCLOUD_DB_PASSWORD",
-    "REDIS_PASSWORD",
+    "VALKEY_PASSWORD",
     "NEXTCLOUD_ADMIN_PASSWORD",
     "EURO_OFFICE_JWT_SECRET",
     "TURN_SECRET",
@@ -244,7 +244,7 @@ def compose_file_paths(config: dict) -> list[Path]:
 
 
 def random_secret(nbytes: int = 24) -> str:
-    # Hex keeps values safe in compose env files, Redis arguments and URLs.
+    # Hex keeps values safe in compose env files, Valkey arguments and URLs.
     return secrets.token_hex(nbytes)
 
 
@@ -416,7 +416,7 @@ def compose_env_lines(config: dict, secrets: dict, talk_host: talk.TalkHost | No
     lines = [
         f"NEXTCLOUD_IMAGE={image(config, 'nextcloud', 'docker.io/library/nextcloud', '34.0.5-apache')}",
         f"POSTGRES_IMAGE={image(config, 'postgres', 'docker.io/library/postgres', '16-alpine')}",
-        f"REDIS_IMAGE={image(config, 'redis', 'docker.io/library/redis', '7.4.12-alpine')}",
+        f"VALKEY_IMAGE={image(config, 'valkey', migrations.VALKEY_IMAGE, migrations.VALKEY_TAG)}",
         f"NEXTCLOUD_DOMAIN={nextcloud_domain(config)}",
         f"NEXTCLOUD_HTML_DIR={paths['html']}",
         f"NEXTCLOUD_DATA_DIR={paths['data']}",
@@ -425,7 +425,7 @@ def compose_env_lines(config: dict, secrets: dict, talk_host: talk.TalkHost | No
         f"NEXTCLOUD_ADMIN_PASSWORD={secrets['NEXTCLOUD_ADMIN_PASSWORD']}",
         f"NEXTCLOUD_DB_PASSWORD={secrets['NEXTCLOUD_DB_PASSWORD']}",
         f"POSTGRES_ADMIN_PASSWORD={secrets['POSTGRES_ADMIN_PASSWORD']}",
-        f"REDIS_PASSWORD={secrets['REDIS_PASSWORD']}",
+        f"VALKEY_PASSWORD={secrets['VALKEY_PASSWORD']}",
         f"TRUSTED_PROXIES={' '.join(TRUSTED_PROXIES)}",
         f"PHP_MEMORY_LIMIT={nextcloud.get('php_memory_limit') or '1G'}",
         f"PHP_UPLOAD_LIMIT={nextcloud.get('php_upload_limit') or '16G'}",
@@ -685,12 +685,14 @@ def reconcile_backup_schedule() -> None:
 
 
 def apply_configuration(*, skip_runtime: bool = False, skip_pull: bool = False) -> None:
+    migration_notes = migrations.run_migrations(DEPLOY_PATH, SECRETS_PATH)
     config = load_config()
     validate_config(config)
     validate_backup_config(DEPLOY_PATH)
     secrets = load_or_create_secrets(config)
     integrations = read_integrations(config)
     talk_host, notes = detect_talk_host(config)
+    notes = migration_notes + notes
     render_runtime_artifacts(config, secrets, integrations, talk_host)
     if not skip_runtime:
         reconcile_runtime(config, skip_pull=skip_pull, talk_host=talk_host)

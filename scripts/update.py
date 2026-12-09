@@ -21,7 +21,7 @@ CONTAINERS = (
     "nextcloud",
     "nextcloud_cron",
     "nextcloud_postgres",
-    "nextcloud_redis",
+    "nextcloud_valkey",
     "nextcloud_eurooffice",
     "nextcloud_talk_signaling",
     "nextcloud_talk_janus",

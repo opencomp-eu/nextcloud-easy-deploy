@@ -246,7 +246,7 @@ def _compose_config(tmp_path: Path, state: Path, config: dict) -> dict:
 def test_compose_model_is_valid(tmp_path, state, mode):
     model = _compose_config(tmp_path, state, base_config(tmp_path, proxy={"mode": mode}))
     services = model["services"]
-    expected = {"nextcloud", "nextcloud_cron", "nextcloud_postgres", "nextcloud_redis",
+    expected = {"nextcloud", "nextcloud_cron", "nextcloud_postgres", "nextcloud_valkey",
                 "nextcloud_eurooffice", "nextcloud_talk_signaling", "nextcloud_talk_janus",
                 "nextcloud_talk_turn"}
     if mode == "standalone":
@@ -309,3 +309,4 @@ def test_configure_nextcloud_disables_collabora_connector(tmp_path, fake_occ):
                               {"oidc": None, "mail": None, "spool": None}, occ=fake_occ)
     assert ("app:disable", "richdocuments") in fake_occ.calls
     assert ("config:app:set", "eurooffice", "DocumentServerUrl", "https://office.acme.test/") in fake_occ.calls
+
