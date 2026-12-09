@@ -103,5 +103,8 @@ services:
       - nextcloud-net
 
 networks:
+  # apply.py creates it first: Talk's Janus needs its gateway address before
+  # compose starts.
   nextcloud-net:
     name: nextcloud-net
+    external: true
