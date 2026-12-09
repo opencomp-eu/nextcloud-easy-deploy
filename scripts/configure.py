@@ -172,7 +172,9 @@ def configure_talk(occ: Occ, talk: TalkSettings | None, secrets: TalkSecrets) ->
     # Delete then add: both are no-ops for entries that do not exist, and the
     # secrets are rewritten every time.
     occ.run("talk:signaling:delete", talk.signaling_url)
-    occ.run_secret("talk:signaling:add", talk.signaling_url, secrets.signaling)
+    # Older Talk versions skip TLS verification unless asked; newer ones verify by
+    # default and still accept the flag.
+    occ.run_secret("talk:signaling:add", talk.signaling_url, secrets.signaling, "--verify")
     occ.run("talk:turn:delete", TURN_SCHEMES, talk.turn_server, TURN_PROTOCOLS)
     occ.run_secret("talk:turn:add", TURN_SCHEMES, talk.turn_server, TURN_PROTOCOLS,
                    f"--secret={secrets.turn}")

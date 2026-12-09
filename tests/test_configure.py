@@ -56,7 +56,7 @@ def test_talk_replaces_own_servers_idempotently(tmp_path, fake_occ):
     configure.configure_talk(fake_occ, talk, configure.TalkSecrets(turn="t", signaling="s"))
     assert fake_occ.calls[0] == ("talk:signaling:delete", "wss://cloud.acme.test/standalone-signaling/")
     assert fake_occ.secret_calls == [
-        ("talk:signaling:add", "wss://cloud.acme.test/standalone-signaling/", "s"),
+        ("talk:signaling:add", "wss://cloud.acme.test/standalone-signaling/", "s", "--verify"),
         ("talk:turn:add", "turn", "cloud.acme.test:3478", "udp,tcp", "--secret=t"),
     ]
     assert ("talk:stun:add", "cloud.acme.test:3478") in fake_occ.calls

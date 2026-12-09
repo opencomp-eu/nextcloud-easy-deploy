@@ -108,7 +108,7 @@ def test_configure_talk_sets_signaling_turn_stun_and_drops_recording(tmp_path, f
     secrets = configure.TalkSecrets(turn="turn-secret", signaling="sig-secret")
     configure.configure_talk(fake_occ, settings(tmp_path), secrets)
     assert fake_occ.secret_calls == [
-        ("talk:signaling:add", "wss://cloud.acme.test/standalone-signaling/", "sig-secret"),
+        ("talk:signaling:add", "wss://cloud.acme.test/standalone-signaling/", "sig-secret", "--verify"),
         ("talk:turn:add", "turn", "cloud.acme.test:3478", "udp,tcp", "--secret=turn-secret"),
     ]
     assert ("talk:stun:delete", "stun.nextcloud.com:443") in fake_occ.calls
