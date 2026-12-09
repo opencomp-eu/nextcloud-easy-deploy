@@ -31,7 +31,7 @@ postgres:
 
 redis:
   image: docker.io/library/redis
-  tag: "7.4.12-alpine"
+  tag: "8.12.2-alpine"
 
 # Euro-Office Document Server (documents, spreadsheets, presentations in the browser),
 # connected through the Nextcloud eurooffice app. Needs about 4 GB of RAM.
