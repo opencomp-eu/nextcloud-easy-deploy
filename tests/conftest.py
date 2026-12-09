@@ -6,14 +6,14 @@ from pathlib import Path
 
 import pytest
 
-from scripts import apply
+from scripts import apply, talk
 
 
 def base_config(tmp_path: Path, **overrides) -> dict:
     config = {
         "nextcloud": {"domain": "cloud.acme.test", "data_dir": str(tmp_path / "data")},
         "office": {"enabled": True, "domain": "office.acme.test"},
-        "talk": {"enabled": True, "turn_port": 3478},
+        "talk": {"enabled": True},
         "proxy": {"mode": "integrate"},
     }
     for key, value in overrides.items():
@@ -38,6 +38,15 @@ def state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     for name, value in paths.items():
         monkeypatch.setattr(apply, name, value)
     return root
+
+
+TALK_HOST = talk.TalkHost(ipv4="203.0.113.10", ipv6="2001:db8::10", local_ipv4="203.0.113.10",
+                          gateway="172.30.0.1", dual_stack=True)
+
+
+@pytest.fixture
+def talk_host() -> talk.TalkHost:
+    return TALK_HOST
 
 
 @dataclass

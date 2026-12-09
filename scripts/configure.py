@@ -7,6 +7,7 @@ dropped without touching the others.
 
 from __future__ import annotations
 
+import json
 import time
 from dataclasses import dataclass
 from typing import Callable
@@ -18,6 +19,7 @@ from scripts.integration import (
     OidcProvider,
 )
 from scripts.occ import Occ, OccError
+from scripts.talk import RECORDING_URL, TalkSettings
 
 AUDIT_CONTAINER_DIR = "/var/lib/easydeploy-audit"
 AUDIT_FILENAME = "nextcloud.jsonl"
@@ -28,9 +30,12 @@ EURO_OFFICE_CONTAINER = "nextcloud_eurooffice"
 # container name.
 EURO_OFFICE_ALIAS = "eurooffice"
 EURO_OFFICE_INTERNAL_URL = f"http://{EURO_OFFICE_ALIAS}/"
-SIGNALING_PATH = "/standalone-signaling/"
+TALK_APP = "spreed"
 TURN_SCHEMES = "turn"
 TURN_PROTOCOLS = "udp,tcp"
+# Talk's built-in default. Calls use this server's own STUN instead, so no call
+# metadata goes to a third party.
+DEFAULT_STUN_SERVER = "stun.nextcloud.com:443"
 
 
 @dataclass(frozen=True)
@@ -49,19 +54,10 @@ class OfficeSettings:
 
 
 @dataclass(frozen=True)
-class TalkSettings:
-    domain: str
-    turn_port: int
-    turn_secret: str
-    signaling_secret: str
-
-    @property
-    def signaling_url(self) -> str:
-        return f"wss://{self.domain}{SIGNALING_PATH}"
-
-    @property
-    def turn_server(self) -> str:
-        return f"{self.domain}:{self.turn_port}"
+class TalkSecrets:
+    turn: str
+    signaling: str
+    recording: str = ""
 
 
 def configure_site(occ: Occ, site: SiteSettings) -> list[str]:
@@ -169,16 +165,26 @@ def configure_office(occ: Occ, office: OfficeSettings | None, *, attempts: int =
             f"docker logs {EURO_OFFICE_CONTAINER} shows it is ready."]
 
 
-def configure_talk(occ: Occ, talk: TalkSettings | None) -> list[str]:
+def configure_talk(occ: Occ, talk: TalkSettings | None, secrets: TalkSecrets) -> list[str]:
+    """Point Talk at this server's signaling, TURN/STUN and (optional) recording server."""
     if talk is None:
         return []
+    # Delete then add: both are no-ops for entries that do not exist, and the
+    # secrets are rewritten every time.
     occ.run("talk:signaling:delete", talk.signaling_url)
-    occ.run_secret("talk:signaling:add", talk.signaling_url, talk.signaling_secret, "--verify")
+    occ.run_secret("talk:signaling:add", talk.signaling_url, secrets.signaling)
     occ.run("talk:turn:delete", TURN_SCHEMES, talk.turn_server, TURN_PROTOCOLS)
     occ.run_secret("talk:turn:add", TURN_SCHEMES, talk.turn_server, TURN_PROTOCOLS,
-                   f"--secret={talk.turn_secret}")
+                   f"--secret={secrets.turn}")
+    occ.run("talk:stun:delete", DEFAULT_STUN_SERVER, check=False)
     # Fails harmlessly when the server is already listed.
     occ.run("talk:stun:add", talk.turn_server, check=False)
+    if talk.recording:
+        servers = {"servers": [{"server": RECORDING_URL, "verify": False}], "secret": secrets.recording}
+        occ.run_secret("config:app:set", TALK_APP, "recording_servers",
+                       f"--value={json.dumps(servers)}", "--type=array")
+    else:
+        occ.run("config:app:delete", TALK_APP, "recording_servers", check=False)
     return []
 
 

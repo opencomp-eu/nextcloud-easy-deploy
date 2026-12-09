@@ -33,9 +33,9 @@ bash wizard.sh
 ```
 
 The wizard asks for the Nextcloud domain (for example `cloud.example.com`), the
-office domain (`office.example.com`), the data directory, and whether to run
-Euro-Office and the Talk backend. Then it deploys. Point DNS for both domains at
-the server first.
+office domain (`office.example.com`), the data directory, whether to run
+Euro-Office and the Talk backend, and whether to allow call recording. Then it
+deploys. Point DNS for both domains at the server first.
 
 On a multi-service VPS, run `bash wizard.sh` in easydeploy-engine instead and
 choose the Nextcloud path. The engine runs this wizard with `--from-engine`.
@@ -64,7 +64,8 @@ bash apply.sh --ensure-dependencies
    - the apps from `nextcloud.apps`
    - Kanidm sign-in
    - the Euro-Office connector (`eurooffice` app: Document Server URL and JWT secret)
-   - the Talk signaling, TURN and STUN servers
+   - Talk: the signaling server, this server's TURN and STUN (in place of
+     Nextcloud's public STUN server), and the recording server when it is on
    - Mail provisioning
    - the audit log
 
@@ -78,12 +79,70 @@ bash apply.sh --ensure-dependencies
 | `nextcloud_postgres` | PostgreSQL 16. Nextcloud uses its own `nextcloud` role, which has no superuser rights |
 | `nextcloud_redis` | File locking and cache |
 | `nextcloud_eurooffice` | Euro-Office Document Server at `office.domain` (if `office.enabled`). Needs about 4 GB of RAM; the first start takes several minutes |
-| `nextcloud_talk` | Signaling, Janus, and TURN (if `talk.enabled`) |
+| `nextcloud_talk_signaling` | Talk signaling server (if `talk.enabled`) |
+| `nextcloud_talk_janus` | Janus WebRTC gateway: carries call media (host network) |
+| `nextcloud_talk_turn` | eturnal TURN and STUN server (host network) |
+| `nextcloud_talk_recording` | Call recording (if `talk.recording.enabled`) |
 | `nextcloud_caddy` | HTTPS (standalone mode only) |
 
-Talk signaling is served at `https://<nextcloud.domain>/standalone-signaling/`.
-TURN listens on the host at `talk.turn_port` (default 3478). **Open that port
-for both TCP and UDP in the firewall**, otherwise calls fail for people behind NAT.
+## Talk high-performance backend
+
+Group calls go through the high-performance backend (HPB) instead of every
+browser sending its video to every other browser:
+
+```
+browser ──wss──► Caddy ──► signaling ──ws (nextcloud-net gateway)──► Janus
+browser ══UDP 20000-29999 (media)═════════════════════════════════► Janus
+browser ══TCP/UDP 3478 (TURN)══► eturnal ══relay 49152-49400══════► Janus
+```
+
+- **Signaling** (`strukturag/nextcloud-spreed-signaling`) is served at
+  `https://<nextcloud.domain>/standalone-signaling/`. It runs NATS in-process,
+  which is all a single signaling server needs.
+- **Janus** runs on the host network, so media reaches it without Docker's
+  port proxy (which starts two processes for every published port) and
+  without NAT. Its API listens only on the `nextcloud-net` gateway address. The
+  Janus binary comes from Nextcloud's `aio-talk` image, a minimal build kept
+  current with Talk.
+- **eturnal** answers STUN and TURN on port 3478 (UDP and TCP). People on
+  networks that block UDP or the Janus range relay through it. It never relays
+  to loopback, private, link-local or Docker addresses. Talk uses this server for
+  STUN too, so no call metadata goes to `stun.nextcloud.com`.
+- **Recording** (`talk.recording.enabled`, off by default) records calls in a
+  headless Firefox with ffmpeg. While a call is recorded it needs about 1 GB of
+  RAM and a CPU core. The recording lands in the moderator's files.
+
+Apply works out the addresses to announce from this server's default route. If
+the server sits behind 1:1 NAT (the public address is not on the server
+itself), set `talk.public_ipv4` (and `talk.public_ipv6`).
+
+**Open these ports in the firewall:**
+
+| Port | Protocol | For |
+|---|---|---|
+| `talk.turn.port` (3478) | TCP and UDP | TURN and STUN |
+| `talk.janus.port_range` (20000-29999) | UDP | Media straight to Janus |
+| `talk.turn.relay_port_range` (49152-49400) | UDP | TURN relays |
+
+With only the TURN ports open, calls still work: media then relays through
+eturnal, which costs a little latency. The Janus range sits below Linux's
+ephemeral ports (32768-60999), so it never collides with outgoing connections.
+
+If the server runs a host firewall such as ufw, the signaling container must
+also reach Janus's API on the gateway. Apply prints the exact rules when ufw
+is active, and explains it when the signaling server cannot reach Janus:
+
+```bash
+sudo ufw allow 3478/tcp
+sudo ufw allow 3478/udp
+sudo ufw allow 20000:29999/udp
+sudo ufw allow 49152:49400/udp
+sudo ufw allow in on <nextcloud-net bridge> to <gateway> port 8188 proto tcp
+```
+
+Upgrading from the all-in-one `nextcloud_talk` container needs nothing:
+apply removes it and starts the separate services. `talk.turn_port` still
+works in place of `talk.turn.port`.
 
 ## Signing in
 

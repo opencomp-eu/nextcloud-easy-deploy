@@ -23,7 +23,10 @@ CONTAINERS = (
     "nextcloud_postgres",
     "nextcloud_redis",
     "nextcloud_eurooffice",
-    "nextcloud_talk",
+    "nextcloud_talk_signaling",
+    "nextcloud_talk_janus",
+    "nextcloud_talk_turn",
+    "nextcloud_talk_recording",
     "nextcloud_caddy",
 )
 

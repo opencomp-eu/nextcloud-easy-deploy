@@ -20,7 +20,7 @@ import backup_config  # noqa: E402
 import hostfs  # noqa: E402
 import edlog  # noqa: E402
 
-from scripts import configure, integration  # noqa: E402
+from scripts import configure, integration, talk  # noqa: E402
 from scripts.occ import Occ  # noqa: E402
 
 COMPOSE_DIR = PROJECT_ROOT / "compose"
@@ -62,7 +62,13 @@ SECRET_KEYS = (
     "TURN_SECRET",
     "SIGNALING_SECRET",
     "INTERNAL_SECRET",
+    "SIGNALING_HASH_KEY",
+    "SIGNALING_BLOCK_KEY",
+    "RECORDING_SECRET",
 )
+# Bytes of randomness (hex doubles the length). The signaling server wants a
+# 32- or 64-byte session hash key and a 16-, 24- or 32-byte block key.
+SECRET_BYTES = {"SIGNALING_HASH_KEY": 32, "SIGNALING_BLOCK_KEY": 16}
 
 
 def to_bool(value: Any) -> bool:
@@ -142,8 +148,12 @@ def talk_enabled(config: dict) -> bool:
     return to_bool(section(config, "talk").get("enabled", True))
 
 
-def turn_port(config: dict) -> int:
-    return int(section(config, "talk").get("turn_port") or 3478)
+def talk_settings(config: dict) -> talk.TalkSettings:
+    return talk.talk_settings(config)
+
+
+def recording_enabled(config: dict) -> bool:
+    return talk_enabled(config) and talk_settings(config).recording
 
 
 def admin_user(config: dict) -> str:
@@ -183,8 +193,8 @@ def validate_config(config: dict) -> None:
             raise ValueError("office.domain is required when office.enabled is true")
         if office == domain:
             raise ValueError("office.domain must differ from nextcloud.domain")
-    if talk_enabled(config) and not 1 <= turn_port(config) <= 65535:
-        raise ValueError("talk.turn_port must be a port number")
+    if talk_enabled(config):
+        talk_settings(config)  # raises on bad ports and addresses
     proxy_mode(config)
     placeholders = sorted({domain, office_domain(config)} & PLACEHOLDER_DOMAINS)
     if placeholders:
@@ -213,6 +223,8 @@ def derive_compose_files(config: dict) -> list[str]:
         files.append("office.yml")
     if talk_enabled(config):
         files.append("talk.yml")
+        if recording_enabled(config):
+            files.append("talk-recording.yml")
     if proxy_mode(config) == "integrate":
         files.append("integrate.yml")
         if office_enabled(config):
@@ -231,9 +243,9 @@ def compose_file_paths(config: dict) -> list[Path]:
     return paths
 
 
-def random_secret() -> str:
+def random_secret(nbytes: int = 24) -> str:
     # Hex keeps values safe in compose env files, Redis arguments and URLs.
-    return secrets.token_hex(24)
+    return secrets.token_hex(nbytes)
 
 
 def load_or_create_secrets(config: dict | None = None) -> dict:
@@ -243,7 +255,7 @@ def load_or_create_secrets(config: dict | None = None) -> dict:
         keys.extend(backup_secret_keys(config))
     for key in keys:
         if not str(data.get(key) or "").strip():
-            data[key] = random_secret()
+            data[key] = random_secret(SECRET_BYTES.get(key, 24))
     save_yaml(SECRETS_PATH, data)
     SECRETS_PATH.chmod(0o600)
     return data
@@ -322,7 +334,11 @@ def pinned_hosts(config: dict, *, oidc: integration.OidcProvider | None,
     if office_enabled(config):
         hosts["nextcloud_eurooffice"] = [domain]
     if talk_enabled(config):
-        hosts["nextcloud_talk"] = [domain]
+        # Signaling checks sessions with Nextcloud; the recording server joins
+        # calls through Caddy and uploads to Nextcloud.
+        hosts[talk.SIGNALING_CONTAINER] = [domain]
+        if recording_enabled(config):
+            hosts[talk.RECORDING_CONTAINER] = [domain]
     return hosts
 
 
@@ -347,11 +363,11 @@ def render_runtime_overlay(config: dict, **integrations: Any) -> None:
 
 def nextcloud_caddy_block(config: dict) -> str:
     domain = nextcloud_domain(config)
-    talk = ""
+    signaling = ""
     if talk_enabled(config):
-        talk = (
-            f"\thandle_path {configure.SIGNALING_PATH}* {{\n"
-            "\t\treverse_proxy nextcloud_talk:8081\n"
+        signaling = (
+            f"\thandle_path {talk.SIGNALING_PATH}* {{\n"
+            f"\t\treverse_proxy {talk.SIGNALING_CONTAINER}:{talk.SIGNALING_PORT}\n"
             "\t}\n"
         )
     return (
@@ -360,7 +376,7 @@ def nextcloud_caddy_block(config: dict) -> str:
         '\theader Strict-Transport-Security "max-age=31536000; includeSubDomains"\n'
         "\tredir /.well-known/carddav /remote.php/dav/ 301\n"
         "\tredir /.well-known/caldav /remote.php/dav/ 301\n"
-        f"{talk}"
+        f"{signaling}"
         "\thandle {\n"
         "\t\treverse_proxy nextcloud:80\n"
         "\t}\n"
@@ -394,7 +410,7 @@ def render_integration_fragment(config: dict) -> None:
     INTEGRATION_CADDY_FRAGMENT.write_text(site_blocks(config) + "\n")
 
 
-def compose_env_lines(config: dict, secrets: dict) -> list[str]:
+def compose_env_lines(config: dict, secrets: dict, talk_host: talk.TalkHost | None = None) -> list[str]:
     nextcloud = section(config, "nextcloud")
     paths = data_paths(config)
     lines = [
@@ -421,21 +437,35 @@ def compose_env_lines(config: dict, secrets: dict) -> list[str]:
             f"EURO_OFFICE_JWT_SECRET={secrets['EURO_OFFICE_JWT_SECRET']}",
         ]
     if talk_enabled(config):
+        settings = talk_settings(config)
         lines += [
-            f"TALK_IMAGE={image(config, 'talk', 'ghcr.io/nextcloud-releases/aio-talk', '20261021_180331')}",
-            f"TALK_TURN_PORT={turn_port(config)}",
+            f"TALK_SIGNALING_IMAGE={settings.signaling_image}",
+            f"TALK_JANUS_IMAGE={settings.janus_image}",
+            f"TALK_TURN_IMAGE={settings.turn_image}",
+            f"TALK_STATE_DIR={(STATE_DIR / 'talk').resolve()}",
+            f"TALK_MAX_STREAM_BITRATE={settings.max_stream_bitrate}",
+            f"TALK_MAX_SCREEN_BITRATE={settings.max_screen_bitrate}",
             f"TURN_SECRET={secrets['TURN_SECRET']}",
             f"SIGNALING_SECRET={secrets['SIGNALING_SECRET']}",
+            f"SIGNALING_HASH_KEY={secrets['SIGNALING_HASH_KEY']}",
+            f"SIGNALING_BLOCK_KEY={secrets['SIGNALING_BLOCK_KEY']}",
             f"INTERNAL_SECRET={secrets['INTERNAL_SECRET']}",
         ]
+        if talk_host is not None:
+            lines += [f"TALK_JANUS_URL={talk_host.janus_url}", f"TALK_JANUS_WS_IP={talk_host.gateway}"]
+        if settings.recording:
+            lines += [
+                f"TALK_RECORDING_IMAGE={settings.recording_image}",
+                f"RECORDING_SECRET={secrets['RECORDING_SECRET']}",
+            ]
     if proxy_mode(config) == "standalone":
         lines.append(f"NED_CADDYFILE={CADDYFILE.resolve()}")
     return lines
 
 
-def write_compose_env(config: dict, secrets: dict) -> None:
+def write_compose_env(config: dict, secrets: dict, talk_host: talk.TalkHost | None = None) -> None:
     COMPOSE_ENV_PATH.parent.mkdir(parents=True, exist_ok=True)
-    COMPOSE_ENV_PATH.write_text("\n".join(compose_env_lines(config, secrets)) + "\n")
+    COMPOSE_ENV_PATH.write_text("\n".join(compose_env_lines(config, secrets, talk_host)) + "\n")
     COMPOSE_ENV_PATH.chmod(0o600)
 
 
@@ -447,15 +477,37 @@ def read_integrations(config: dict) -> dict[str, Any]:
     }
 
 
-def render_runtime_artifacts(config: dict, secrets: dict, integrations: dict[str, Any]) -> None:
+def detect_talk_host(config: dict,
+                     run: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+                     ) -> tuple[talk.TalkHost | None, list[str]]:
+    """This host's addresses for Janus and eturnal (None when Talk is off).
+
+    Janus serves its API on the kit network's gateway, so the network is
+    created first when it does not exist yet.
+    """
+    if not talk_enabled(config):
+        return None, []
+    if shutil.which("docker") is None:
+        return None, ["Warning: Docker is not installed, so the Talk configs were not rendered."]
+    gateway = talk.network_gateway(KIT_NETWORK, run)
+    if not gateway:
+        ensure_docker_network(KIT_NETWORK)
+        gateway = talk.network_gateway(KIT_NETWORK, run)
+    return talk.detect_host(talk_settings(config), gateway)
+
+
+def render_runtime_artifacts(config: dict, secrets: dict, integrations: dict[str, Any],
+                             talk_host: talk.TalkHost | None = None) -> None:
     ensure_data_dirs(config)
+    if talk_enabled(config) and talk_host is not None:
+        talk.render(STATE_DIR, talk_settings(config), talk_host)
     ensure_audit_log(integrations["spool"])
     render_runtime_overlay(config, **integrations)
     if proxy_mode(config) == "integrate":
         render_integration_fragment(config)
     else:
         render_caddyfile(config)
-    write_compose_env(config, secrets)
+    write_compose_env(config, secrets, talk_host)
     COMPOSE_FILES_LIST.write_text(
         "".join(f"{path.resolve()}\n" for path in compose_file_paths(config))
     )
@@ -510,11 +562,24 @@ def stop_standalone_caddy() -> None:
         subprocess.run(["docker", "rm", "nextcloud_caddy"], check=False)
 
 
-def reconcile_runtime(config: dict, *, skip_pull: bool = False) -> None:
+# The all-in-one Talk container earlier versions ran. It holds port 3478, which
+# the host-network TURN server now needs.
+LEGACY_TALK_CONTAINER = "nextcloud_talk"
+
+
+def remove_legacy_talk_container() -> None:
+    if subprocess.run(["docker", "inspect", LEGACY_TALK_CONTAINER], capture_output=True).returncode == 0:
+        print(f"Replacing the all-in-one {LEGACY_TALK_CONTAINER} container with separate Talk services…")
+        subprocess.run(["docker", "rm", "-f", LEGACY_TALK_CONTAINER], check=False, capture_output=True)
+
+
+def reconcile_runtime(config: dict, *, skip_pull: bool = False,
+                      talk_host: talk.TalkHost | None = None) -> None:
     ensure_docker_network(KIT_NETWORK)
     if proxy_mode(config) == "integrate":
         ensure_docker_network(DEFAULT_INTEGRATE_NETWORK)
         stop_standalone_caddy()
+    remove_legacy_talk_container()
     if not skip_pull:
         print("Pulling Nextcloud stack images…")
         run_compose("pull")
@@ -522,7 +587,12 @@ def reconcile_runtime(config: dict, *, skip_pull: bool = False) -> None:
     try:
         run_compose("up", "-d", "--wait", "--remove-orphans")
     except subprocess.CalledProcessError as exc:
-        raise RuntimeError("Docker Compose failed while starting the Nextcloud stack.") from exc
+        message = "Docker Compose failed while starting the Nextcloud stack."
+        if talk_host is not None:
+            hint = talk.janus_unreachable_hint(talk_settings(config), talk_host.gateway, network=KIT_NETWORK)
+            if hint:
+                message = f"{message}\n{hint}"
+        raise RuntimeError(message) from exc
 
 
 def configure_nextcloud(config: dict, secrets: dict, integrations: dict[str, Any],
@@ -558,11 +628,10 @@ def configure_nextcloud(config: dict, secrets: dict, integrations: dict[str, Any
             jwt_secret=secrets["EURO_OFFICE_JWT_SECRET"],
         ))
     if talk_enabled(config) and TALK_APP in enabled:
-        notes += configure.configure_talk(occ, configure.TalkSettings(
-            domain=domain,
-            turn_port=turn_port(config),
-            turn_secret=secrets["TURN_SECRET"],
-            signaling_secret=secrets["SIGNALING_SECRET"],
+        notes += configure.configure_talk(occ, talk_settings(config), configure.TalkSecrets(
+            turn=secrets["TURN_SECRET"],
+            signaling=secrets["SIGNALING_SECRET"],
+            recording=secrets.get("RECORDING_SECRET", ""),
         ))
     if mail is not None and "mail" in enabled:
         notes += configure.configure_mail(occ, mail)
@@ -570,7 +639,7 @@ def configure_nextcloud(config: dict, secrets: dict, integrations: dict[str, Any
     return notes
 
 
-def print_summary(config: dict, notes: list[str]) -> None:
+def print_summary(config: dict, notes: list[str], talk_host: talk.TalkHost | None = None) -> None:
     domain = nextcloud_domain(config)
     print()
     print("=== Deployment summary ===")
@@ -578,9 +647,16 @@ def print_summary(config: dict, notes: list[str]) -> None:
     if office_enabled(config):
         print(f"  Office:        https://{office_domain(config)} (Euro-Office)")
     if talk_enabled(config):
-        port = turn_port(config)
-        print(f"  Talk:          signaling at https://{domain}{configure.SIGNALING_PATH}, "
-              f"TURN on port {port} (open TCP and UDP {port} in the firewall)")
+        settings = talk_settings(config)
+        recording = ", call recording on" if settings.recording else ""
+        print(f"  Talk:          high-performance backend at https://{domain}{talk.SIGNALING_PATH}"
+              f"{recording}")
+        print(f"                 open in the firewall: {'; '.join(settings.firewall_ports())}")
+        if talk_host is not None and talk.host_firewall_active():
+            print("                 ufw is active on this server; allow Talk with:")
+            bridge = talk.network_bridge(KIT_NETWORK)
+            for command in talk.ufw_commands(settings, bridge, talk_host.gateway):
+                print(f"                   {command}")
     print(f"  Local admin:   {admin_user(config)} (password: {SECRETS_PATH} NEXTCLOUD_ADMIN_PASSWORD)")
     print(f"                 sign in at https://{domain}/login?direct=1 when Kanidm sign-in is on")
     print(f"  Proxy:         {proxy_mode(config)}")
@@ -614,12 +690,12 @@ def apply_configuration(*, skip_runtime: bool = False, skip_pull: bool = False) 
     validate_backup_config(DEPLOY_PATH)
     secrets = load_or_create_secrets(config)
     integrations = read_integrations(config)
-    render_runtime_artifacts(config, secrets, integrations)
-    notes: list[str] = []
+    talk_host, notes = detect_talk_host(config)
+    render_runtime_artifacts(config, secrets, integrations, talk_host)
     if not skip_runtime:
-        reconcile_runtime(config, skip_pull=skip_pull)
+        reconcile_runtime(config, skip_pull=skip_pull, talk_host=talk_host)
         ensure_custom_apps_writable()
-        notes = configure_nextcloud(config, secrets, integrations)
+        notes += configure_nextcloud(config, secrets, integrations)
         from scripts.mailbox_sync import install_mailbox_sync
         from scripts.occ import Occ
 
@@ -628,7 +704,7 @@ def apply_configuration(*, skip_runtime: bool = False, skip_pull: bool = False) 
 
         record_current_lock()
     if not edlog.is_quiet():
-        print_summary(config, notes)
+        print_summary(config, notes, talk_host)
     else:
         for note in notes:
             if note.startswith("Warning:"):

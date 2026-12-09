@@ -58,7 +58,7 @@ suggested_base_domain() {
 }
 
 gather_config() {
-	local base_domain domain data_dir office_on office_domain talk_on proxy_mode proceed
+	local base_domain domain data_dir office_on office_domain talk_on recording_on proxy_mode proceed
 
 	print_banner
 	echo -e "  Press Enter to accept a ${CYAN}[default]${RESET}.\n"
@@ -84,8 +84,14 @@ gather_config() {
 
 	echo
 	echo -e "${BOLD}  Talk (video calls)${RESET}"
-	echo "  The high-performance backend makes group calls work; it needs TCP and UDP 3478 open."
+	echo "  The high-performance backend (signaling, Janus, TURN) makes group calls work."
+	echo "  Open in the firewall: TCP+UDP 3478, UDP 20000-29999 and UDP 49152-49400."
 	ask_yn talk_on "Install the Talk high-performance backend?" "y"
+	recording_on="n"
+	if [[ "${talk_on}" == "y" ]]; then
+		echo "  Call recording runs a headless browser while recording: about 1 GB of RAM and a CPU core."
+		ask_yn recording_on "Allow moderators to record calls?" "n"
+	fi
 
 	echo
 	echo -e "${BOLD}  Reverse proxy${RESET}"
@@ -112,6 +118,9 @@ gather_config() {
 	fi
 	if [[ "${talk_on}" == "y" ]]; then
 		echo "  Talk:        high-performance backend on (TURN port 3478)"
+		if [[ "${recording_on}" == "y" ]]; then
+			echo "               call recording on"
+		fi
 	else
 		echo "  Talk:        built-in only (small calls)"
 	fi
@@ -145,6 +154,7 @@ update_from_wizard(
     office_enabled=${office_on@Q} == "y",
     office_domain=${office_domain@Q},
     talk_enabled=${talk_on@Q} == "y",
+    talk_recording=${recording_on@Q} == "y",
     proxy_mode=${proxy_mode@Q},
     path=Path(${DEPLOY_YAML@Q}),
 )

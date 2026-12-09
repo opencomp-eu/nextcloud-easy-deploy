@@ -1,6 +1,7 @@
 ---
+# Shared Caddy reaches the signaling server on easydeploy-net.
 services:
-  nextcloud_talk:
+  nextcloud_talk_signaling:
     networks:
       - nextcloud-net
       - easydeploy-net

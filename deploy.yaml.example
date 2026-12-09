@@ -41,14 +41,39 @@ office:
   image: ghcr.io/euro-office/documentserver
   tag: "v9.3.8"
 
-# Nextcloud Talk high-performance backend (signaling, Janus, TURN).
-# Signaling is served at https://<nextcloud.domain>/standalone-signaling/.
-# TURN listens on the host; open the port (TCP and UDP) in the firewall.
+# Nextcloud Talk high-performance backend: signaling, Janus (media) and eturnal
+# (TURN/STUN). Signaling is served at https://<nextcloud.domain>/standalone-signaling/.
+# Janus and eturnal use the host network. Open in the firewall:
+#   TCP+UDP turn.port, UDP janus.port_range, UDP turn.relay_port_range
+# With only the TURN ports open, calls still work: media then relays through TURN.
 talk:
   enabled: true
-  image: ghcr.io/nextcloud-releases/aio-talk
-  tag: "20261119_161514"
-  turn_port: 3478
+  signaling:
+    image: docker.io/strukturag/nextcloud-spreed-signaling
+    tag: "2.2.0"
+  janus:
+    # Nextcloud's Talk image ships a minimal Janus; only Janus runs from it.
+    image: ghcr.io/nextcloud-releases/aio-talk
+    tag: "20261119_161514"
+    port_range: "20000-29999"
+  turn:
+    image: ghcr.io/processone/eturnal
+    tag: "1.12.3"
+    port: 3478
+    relay_port_range: "49152-49400"
+  # Only behind 1:1 NAT (the public address is not on the server itself):
+  # public_ipv4: 203.0.113.10
+  # public_ipv6: 2001:db8::10
+  # Per-stream caps in bits per second.
+  max_stream_bitrate: 1048576
+  max_screen_bitrate: 2097152
+  # Call recording: a headless browser and ffmpeg per recording (about 1 GB of
+  # RAM and a CPU core while a call is recorded). Recordings land in the
+  # moderator's Nextcloud files.
+  recording:
+    enabled: false
+    image: ghcr.io/nextcloud-releases/aio-talk-recording
+    tag: "20261119_161514"
 
 # auth.oidc.provider: kanidm — written by easydeploy-engine (same VPS).
 # People sign in through Kanidm; members of the Kanidm group nextcloud-admins

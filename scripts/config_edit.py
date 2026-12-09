@@ -59,6 +59,7 @@ def update_from_wizard(
     office_domain: str,
     talk_enabled: bool,
     proxy_mode: str,
+    talk_recording: bool | None = None,
     path: Path = DEFAULT_DEPLOY_PATH,
 ) -> None:
     config = load_or_init(path)
@@ -76,7 +77,10 @@ def update_from_wizard(
 
     talk = config.setdefault("talk", {})
     talk["enabled"] = talk_enabled
-    talk.setdefault("turn_port", 3478)
+    if talk_recording is not None:
+        recording = talk.get("recording") if isinstance(talk.get("recording"), dict) else {}
+        recording["enabled"] = bool(talk_recording and talk_enabled)
+        talk["recording"] = recording
 
     config["proxy"] = {
         "type": "caddy",

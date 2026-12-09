@@ -6,6 +6,7 @@ import subprocess
 from scripts import configure
 from scripts.integration import AuditSpool, OidcProvider
 from scripts.occ import Occ, OccError, parse_json_output
+from scripts.talk import talk_settings
 
 
 def test_ensure_apps_installs_enables_and_reports_failures(fake_occ):
@@ -50,13 +51,12 @@ def test_oidc_waits_for_kanidm_secret(fake_occ, tmp_path):
     assert notes[0].startswith("Warning: Kanidm sign-in not configured yet")
 
 
-def test_talk_replaces_own_servers_idempotently(fake_occ):
-    talk = configure.TalkSettings(domain="cloud.acme.test", turn_port=3478,
-                                  turn_secret="t", signaling_secret="s")
-    configure.configure_talk(fake_occ, talk)
+def test_talk_replaces_own_servers_idempotently(tmp_path, fake_occ):
+    talk = talk_settings({"nextcloud": {"domain": "cloud.acme.test"}, "talk": {"enabled": True}})
+    configure.configure_talk(fake_occ, talk, configure.TalkSecrets(turn="t", signaling="s"))
     assert fake_occ.calls[0] == ("talk:signaling:delete", "wss://cloud.acme.test/standalone-signaling/")
     assert fake_occ.secret_calls == [
-        ("talk:signaling:add", "wss://cloud.acme.test/standalone-signaling/", "s", "--verify"),
+        ("talk:signaling:add", "wss://cloud.acme.test/standalone-signaling/", "s"),
         ("talk:turn:add", "turn", "cloud.acme.test:3478", "udp,tcp", "--secret=t"),
     ]
     assert ("talk:stun:add", "cloud.acme.test:3478") in fake_occ.calls

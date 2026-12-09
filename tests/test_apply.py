@@ -9,7 +9,7 @@ import pytest
 import yaml
 
 from scripts import apply, integration
-from tests.conftest import base_config
+from tests.conftest import TALK_HOST, base_config
 
 
 def test_compose_files_follow_office_talk_and_proxy_mode(tmp_path):
@@ -21,6 +21,11 @@ def test_compose_files_follow_office_talk_and_proxy_mode(tmp_path):
     config = base_config(tmp_path, office={"enabled": False}, talk={"enabled": False},
                          proxy={"mode": "standalone"})
     assert apply.derive_compose_files(config) == ["docker-compose.yml", "caddy.yml"]
+    config = base_config(tmp_path, office={"enabled": False},
+                         talk={"enabled": True, "recording": {"enabled": True}})
+    assert apply.derive_compose_files(config) == [
+        "docker-compose.yml", "talk.yml", "talk-recording.yml", "integrate.yml", "integrate-talk.yml",
+    ]
 
 
 def test_validate_rejects_missing_or_shared_office_domain(tmp_path):
@@ -38,7 +43,7 @@ def test_caddy_routes_dav_talk_signaling_and_office(tmp_path):
     assert "cloud.acme.test {" in blocks
     assert "redir /.well-known/caldav /remote.php/dav/ 301" in blocks
     assert "handle_path /standalone-signaling/* {" in blocks
-    assert "reverse_proxy nextcloud_talk:8081" in blocks
+    assert "reverse_proxy nextcloud_talk_signaling:8081" in blocks
     assert "reverse_proxy nextcloud:80" in blocks
     assert "office.acme.test {\n\treverse_proxy nextcloud_eurooffice:80\n}" in blocks
 
@@ -59,7 +64,8 @@ def test_secrets_are_generated_once_and_private(tmp_path, state):
 
 def test_compose_env_carries_only_enabled_components(tmp_path, state):
     secrets = apply.load_or_create_secrets()
-    env = dict(line.split("=", 1) for line in apply.compose_env_lines(base_config(tmp_path), secrets))
+    env = dict(line.split("=", 1)
+               for line in apply.compose_env_lines(base_config(tmp_path), secrets, TALK_HOST))
     assert env["NEXTCLOUD_DOMAIN"] == "cloud.acme.test"
     assert env["NEXTCLOUD_DATA_DIR"] == str(tmp_path / "data" / "data")
     assert env["OFFICE_DOMAIN"] == "office.acme.test"
@@ -67,6 +73,10 @@ def test_compose_env_carries_only_enabled_components(tmp_path, state):
     assert env["EURO_OFFICE_JWT_SECRET"] == secrets["EURO_OFFICE_JWT_SECRET"]
     assert len(secrets["EURO_OFFICE_JWT_SECRET"]) >= 32
     assert env["TURN_SECRET"] == secrets["TURN_SECRET"]
+    assert env["TALK_JANUS_URL"] == "ws://172.30.0.1:8188"
+    assert env["TALK_SIGNALING_IMAGE"].startswith("docker.io/strukturag/nextcloud-spreed-signaling:")
+    assert len(env["SIGNALING_BLOCK_KEY"]) == 32 and len(env["SIGNALING_HASH_KEY"]) == 64
+    assert "RECORDING_SECRET" not in env and "TALK_RECORDING_IMAGE" not in env
     assert env["TRUSTED_PROXIES"] == "172.16.0.0/12 192.168.0.0/16 10.0.0.0/8"
     assert "NED_CADDYFILE" not in env
 
@@ -108,7 +118,8 @@ def test_runtime_overlay_pins_public_names_and_mounts_audit_spool(tmp_path):
     ]
     assert services["nextcloud_cron"]["extra_hosts"] == services["nextcloud"]["extra_hosts"]
     assert services["nextcloud_eurooffice"]["extra_hosts"] == ["cloud.acme.test:host-gateway"]
-    assert services["nextcloud_talk"]["extra_hosts"] == ["cloud.acme.test:host-gateway"]
+    assert services["nextcloud_talk_signaling"]["extra_hosts"] == ["cloud.acme.test:host-gateway"]
+    assert "nextcloud_talk_recording" not in services
     assert services["nextcloud"]["volumes"] == [f"{tmp_path / 'spool'}:/var/lib/easydeploy-audit"]
 
 
@@ -132,7 +143,8 @@ def test_render_runtime_artifacts_writes_fragment_and_file_list(tmp_path, state)
     config = base_config(tmp_path)
     secrets = apply.load_or_create_secrets(config)
     spool = integration.AuditSpool(spool_dir=tmp_path / "spool")
-    apply.render_runtime_artifacts(config, secrets, {"oidc": None, "mail": None, "spool": spool})
+    apply.render_runtime_artifacts(config, secrets, {"oidc": None, "mail": None, "spool": spool},
+                                   TALK_HOST)
     assert "cloud.acme.test {" in apply.INTEGRATION_CADDY_FRAGMENT.read_text()
     files = apply.COMPOSE_FILES_LIST.read_text().split()
     assert files[0].endswith("compose/docker-compose.yml")
@@ -140,6 +152,11 @@ def test_render_runtime_artifacts_writes_fragment_and_file_list(tmp_path, state)
     assert stat.S_IMODE(spool.log_path.stat().st_mode) == 0o666
     for name in ("html", "data", "postgres"):
         assert (tmp_path / "data" / name).is_dir()
+    janus = state / "talk" / "janus" / "janus.jcfg"
+    assert 'rtp_port_range = "20000-29999"' in janus.read_text()
+    assert stat.S_IMODE(janus.stat().st_mode) == 0o644
+    assert 'ws_ip = "172.30.0.1"' in (state / "talk" / "janus" / "janus.transport.websockets.jcfg").read_text()
+    assert 'relay_ipv4_addr: "203.0.113.10"' in (state / "talk" / "eturnal.yml").read_text()
 
 
 def test_configure_nextcloud_runs_every_wired_step(tmp_path, fake_occ):
@@ -209,6 +226,7 @@ def _compose_config(tmp_path: Path, state: Path, config: dict) -> dict:
     apply.render_runtime_artifacts(
         config, secrets,
         {"oidc": _provider(), "mail": None, "spool": integration.AuditSpool(tmp_path / "spool")},
+        TALK_HOST,
     )
     cmd = ["docker", "compose", "-p", apply.COMPOSE_PROJECT_NAME]
     for path in apply.COMPOSE_FILES_LIST.read_text().split():
@@ -229,7 +247,8 @@ def test_compose_model_is_valid(tmp_path, state, mode):
     model = _compose_config(tmp_path, state, base_config(tmp_path, proxy={"mode": mode}))
     services = model["services"]
     expected = {"nextcloud", "nextcloud_cron", "nextcloud_postgres", "nextcloud_redis",
-                "nextcloud_eurooffice", "nextcloud_talk"}
+                "nextcloud_eurooffice", "nextcloud_talk_signaling", "nextcloud_talk_janus",
+                "nextcloud_talk_turn"}
     if mode == "standalone":
         expected.add("caddy")
     assert set(services) == expected
@@ -244,13 +263,33 @@ def test_compose_model_is_valid(tmp_path, state, mode):
     assert "/var/www/html/custom_apps/easydeploy_mail" in cron_targets
     assert nextcloud["environment"]["POSTGRES_USER"] == "nextcloud"
     assert ("easydeploy-net" in nextcloud["networks"]) == (mode == "integrate")
+    signaling = services["nextcloud_talk_signaling"]
+    assert ("easydeploy-net" in signaling["networks"]) == (mode == "integrate")
+    assert signaling["environment"]["JANUS_URL"] == "ws://172.30.0.1:8188"
+    assert signaling["environment"]["BACKEND_NEXTCLOUD_URLS"] == "https://cloud.acme.test"
+    for name in ("nextcloud_talk_janus", "nextcloud_talk_turn"):
+        assert services[name]["network_mode"] == "host"
+        assert "ports" not in services[name]
+    janus_mount = services["nextcloud_talk_janus"]["volumes"][0]
+    assert janus_mount["source"] == str(state / "talk" / "janus") and janus_mount["read_only"]
+
+
+@pytest.mark.skipif(shutil.which("docker") is None, reason="docker compose not installed")
+def test_compose_model_with_recording(tmp_path, state):
+    config = base_config(tmp_path, talk={"enabled": True, "recording": {"enabled": True}})
+    services = _compose_config(tmp_path, state, config)["services"]
+    recording = services["nextcloud_talk_recording"]
+    assert "talk-recording" in recording["networks"]["nextcloud-net"]["aliases"]
+    assert "cloud.acme.test" in str(recording["extra_hosts"])
+    assert recording["environment"]["RECORDING_SECRET"]
 
 
 @pytest.mark.skipif(shutil.which("docker") is None, reason="docker compose not installed")
 def test_compose_model_without_office_or_talk(tmp_path, state):
     config = base_config(tmp_path, office={"enabled": False}, talk={"enabled": False})
     services = _compose_config(tmp_path, state, config)["services"]
-    assert "nextcloud_eurooffice" not in services and "nextcloud_talk" not in services
+    assert "nextcloud_eurooffice" not in services
+    assert not any(name.startswith("nextcloud_talk") for name in services)
 
 
 def test_older_collabora_config_moves_to_euro_office(tmp_path):

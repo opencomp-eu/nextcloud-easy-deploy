@@ -1,27 +1,86 @@
 ---
+# Nextcloud Talk high-performance backend. See scripts/talk.py for the layout.
+x-talk-logging: &talk-logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
+
 services:
-  nextcloud_talk:
-    container_name: nextcloud_talk
-    image: ${TALK_IMAGE}
-    init: true
+  # Signaling, behind Caddy at https://${NEXTCLOUD_DOMAIN}/standalone-signaling/.
+  # The image writes its config from these variables; NATS runs in-process.
+  nextcloud_talk_signaling:
+    container_name: nextcloud_talk_signaling
+    image: ${TALK_SIGNALING_IMAGE}
     restart: unless-stopped
-    ports:
-      - "${TALK_TURN_PORT}:${TALK_TURN_PORT}/tcp"
-      - "${TALK_TURN_PORT}:${TALK_TURN_PORT}/udp"
-    sysctls:
-      - net.ipv6.conf.all.disable_ipv6=1
     environment:
-      NC_DOMAIN: ${NEXTCLOUD_DOMAIN}
-      TALK_HOST: ${NEXTCLOUD_DOMAIN}
-      TALK_PORT: ${TALK_TURN_PORT}
-      TURN_SECRET: ${TURN_SECRET}
-      SIGNALING_SECRET: ${SIGNALING_SECRET}
-      INTERNAL_SECRET: ${INTERNAL_SECRET}
+      HTTP_LISTEN: "0.0.0.0:8081"
+      HASH_KEY: ${SIGNALING_HASH_KEY}
+      BLOCK_KEY: ${SIGNALING_BLOCK_KEY}
+      INTERNAL_SHARED_SECRET_KEY: ${INTERNAL_SECRET}
+      BACKENDS: nextcloud
+      BACKEND_NEXTCLOUD_URLS: https://${NEXTCLOUD_DOMAIN}
+      BACKEND_NEXTCLOUD_SHARED_SECRET: ${SIGNALING_SECRET}
+      # Many people joining at once each need a backend request.
+      CONNECTIONS_PER_HOST: "32"
+      USE_JANUS: "true"
+      JANUS_URL: ${TALK_JANUS_URL}
+      MAX_STREAM_BITRATE: ${TALK_MAX_STREAM_BITRATE}
+      MAX_SCREEN_BITRATE: ${TALK_MAX_SCREEN_BITRATE}
       TZ: ${TZ:-UTC}
-    logging:
-      driver: json-file
-      options:
-        max-size: "20m"
-        max-file: "5"
+    depends_on:
+      - nextcloud_talk_janus
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8081/api/v1/welcome"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    logging: *talk-logging
     networks:
       - nextcloud-net
+
+  # Janus on the host network: media goes straight to this server over UDP.
+  # Its websocket API listens only on the nextcloud-net gateway (TALK_JANUS_WS_IP).
+  nextcloud_talk_janus:
+    container_name: nextcloud_talk_janus
+    image: ${TALK_JANUS_IMAGE}
+    restart: unless-stopped
+    network_mode: host
+    entrypoint:
+      - janus
+      - --config=/etc/easydeploy-janus/janus.jcfg
+      - --configs-folder=/etc/easydeploy-janus
+      - --disable-colors
+    volumes:
+      - ${TALK_STATE_DIR}/janus:/etc/easydeploy-janus:ro
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+    healthcheck:
+      test: ["CMD", "nc", "-z", "${TALK_JANUS_WS_IP}", "8188"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    logging: *talk-logging
+
+  # TURN and STUN (eturnal) on the host network.
+  nextcloud_talk_turn:
+    container_name: nextcloud_talk_turn
+    image: ${TALK_TURN_IMAGE}
+    restart: unless-stopped
+    network_mode: host
+    read_only: true
+    environment:
+      ETURNAL_SECRET: ${TURN_SECRET}
+      # The relay addresses are in eturnal.yml; never ask an outside STUN service.
+      STUN_SERVICE: "false"
+    volumes:
+      - ${TALK_STATE_DIR}/eturnal.yml:/etc/eturnal.yml:ro
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+    logging: *talk-logging

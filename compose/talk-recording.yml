@@ -1,0 +1,34 @@
+---
+# Talk recording server: renders calls in a headless Firefox and encodes them
+# with ffmpeg. Nextcloud calls it at http://talk-recording:1234; it joins calls
+# through the signaling server and uploads finished recordings to Nextcloud.
+services:
+  nextcloud_talk_recording:
+    container_name: nextcloud_talk_recording
+    image: ${TALK_RECORDING_IMAGE}
+    init: true
+    restart: unless-stopped
+    environment:
+      NC_DOMAIN: ${NEXTCLOUD_DOMAIN}
+      HPB_DOMAIN: ${NEXTCLOUD_DOMAIN}
+      RECORDING_SECRET: ${RECORDING_SECRET}
+      INTERNAL_SECRET: ${INTERNAL_SECRET}
+      TZ: ${TZ:-UTC}
+    volumes:
+      - nextcloud_talk_recording:/tmp
+    # Firefox needs a large /dev/shm.
+    shm_size: 2gb
+    depends_on:
+      - nextcloud_talk_signaling
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
+    networks:
+      nextcloud-net:
+        aliases:
+          - talk-recording
+
+volumes:
+  nextcloud_talk_recording:
