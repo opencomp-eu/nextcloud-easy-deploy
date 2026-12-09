@@ -87,16 +87,19 @@ function patch_rate_limit(string $path): void {
 		echo "ratelimit:already\n";
 		return;
 	}
-	$needle = 'private const RATE_LIMIT_WINDOW = 3 * 60 * 60;';
-	if (!str_contains($source, $needle)) {
+	// Mail 5.13 made the constant public; earlier versions had it private.
+	$count = 0;
+	$updated = preg_replace(
+		'/\b(private|protected|public) const RATE_LIMIT_WINDOW = 3 \* 60 \* 60;/',
+		"\$1 const RATE_LIMIT_WINDOW = 60; // {$marker}",
+		$source,
+		1,
+		$count
+	);
+	if ($count !== 1 || !is_string($updated)) {
 		fwrite(STDERR, "mail-imap-compat: {$path} has no 3-hour auth rate limit; Mail changed and the patch needs an update\n");
 		exit(8);
 	}
-	$updated = str_replace(
-		$needle,
-		"private const RATE_LIMIT_WINDOW = 60; // {$marker}",
-		$source
-	);
 	write_file($path, $updated);
 	echo "ratelimit:patched\n";
 }
