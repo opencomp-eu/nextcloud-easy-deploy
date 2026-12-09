@@ -47,8 +47,12 @@ def _replace_top_level_block(text: str, key: str, replacement: str) -> str:
     return "".join(lines[:start]) + replacement + "".join(lines[end:])
 
 
-def migrate_redis_config(deploy_path: Path) -> list[str]:
-    """Replace a stock ``redis:`` section in deploy.yaml with ``valkey:``."""
+def migrate_redis_config(deploy_path: Path, backup_dir: Path) -> list[str]:
+    """Replace a stock ``redis:`` section in deploy.yaml with ``valkey:``.
+
+    The backup goes to the git-ignored state directory: an untracked file in the
+    checkout would make every update look like a local change and never skip.
+    """
     if not deploy_path.is_file():
         return []
     config = _load(deploy_path)
@@ -77,12 +81,13 @@ def migrate_redis_config(deploy_path: Path) -> list[str]:
     if yaml.safe_load(text) != expected:
         # Unusual layout (flow style, anchors): fall back to a plain rewrite.
         text = yaml.safe_dump(expected, default_flow_style=False, sort_keys=False)
-    backup = deploy_path.with_name(deploy_path.name + ".bak-redis")
+    backup_dir.mkdir(parents=True, exist_ok=True)
+    backup = backup_dir / (deploy_path.name + ".bak-redis")
     backup.write_text(original)
     backup.chmod(deploy_path.stat().st_mode & 0o777)
     deploy_path.write_text(text)
     return [(f"Moved the cache from Redis to Valkey in {deploy_path.name} "
-             f"(previous file kept as {backup.name}).")]
+             f"(previous file kept as {backup}).")]
 
 
 def migrate_redis_secret(secrets_path: Path) -> list[str]:
@@ -101,6 +106,6 @@ def migrate_redis_secret(secrets_path: Path) -> list[str]:
 
 
 def run_migrations(deploy_path: Path, secrets_path: Path) -> list[str]:
-    notes = migrate_redis_config(deploy_path)
+    notes = migrate_redis_config(deploy_path, secrets_path.parent)
     notes += migrate_redis_secret(secrets_path)
     return notes
