@@ -55,7 +55,7 @@ talk:
   janus:
     # Nextcloud's Talk image ships a minimal Janus; only Janus runs from it.
     image: ghcr.io/nextcloud-releases/aio-talk
-    tag: "20261119_161514"
+    tag: "20261202_125732"
     port_range: "20000-29999"
   turn:
     image: ghcr.io/processone/eturnal
