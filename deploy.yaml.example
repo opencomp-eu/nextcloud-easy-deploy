@@ -74,7 +74,7 @@ talk:
   recording:
     enabled: false
     image: ghcr.io/nextcloud-releases/aio-talk-recording
-    tag: "20261119_161514"
+    tag: "20261202_125732"
 
 # auth.oidc.provider: kanidm — written by easydeploy-engine (same VPS).
 # People sign in through Kanidm; members of the Kanidm group nextcloud-admins
