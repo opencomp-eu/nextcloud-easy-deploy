@@ -40,7 +40,7 @@ office:
   enabled: true
   domain: office.example.com
   image: ghcr.io/euro-office/documentserver
-  tag: "v9.3.8"
+  tag: "v9.3.9"
 
 # Nextcloud Talk high-performance backend: signaling, Janus (media) and eturnal
 # (TURN/STUN). Signaling is served at https://<nextcloud.domain>/standalone-signaling/.
