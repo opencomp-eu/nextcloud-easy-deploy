@@ -51,7 +51,7 @@ talk:
   enabled: true
   signaling:
     image: docker.io/strukturag/nextcloud-spreed-signaling
-    tag: "2.2.0"
+    tag: "2.2.1"
   janus:
     # Nextcloud's Talk image ships a minimal Janus; only Janus runs from it.
     image: ghcr.io/nextcloud-releases/aio-talk
